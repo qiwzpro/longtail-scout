@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LongTail Scout — Solana research agent</title>
+<style>
+:root{--bg:#0b0f14;--card:#121922;--line:#223041;--txt:#e8eef4;--mut:#93a5b5;--acc:#19c37d;--warn:#e8b93e;--bad:#e5534b;--sol:#9945ff}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+header{padding:28px 20px 10px;max-width:1180px;margin:auto}
+h1{margin:0;font-size:34px;letter-spacing:-.02em}h1 span{color:var(--acc)}
+.sub{color:var(--mut);max-width:760px;line-height:1.55}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}
+button{background:#1a2634;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px 14px;cursor:pointer;font-weight:600}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#04150c;border-color:var(--acc)}
+.badge{font-size:12px;padding:5px 10px;border-radius:999px;border:1px solid var(--line);color:var(--mut)}
+.badge.live{color:var(--acc);border-color:var(--acc)}.badge.demo{color:var(--warn);border-color:var(--warn)}
+main{max-width:1180px;margin:auto;padding:6px 20px 40px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+.top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.name{font-weight:800;font-size:18px}.sym{color:var(--mut);text-transform:uppercase;font-size:12px}
+.score{font-size:30px;font-weight:900;line-height:1;text-align:right}
+.verdict{font-size:11px;font-weight:800;letter-spacing:.06em;padding:4px 8px;border-radius:999px;display:inline-block;margin-top:6px}
+.v-INVESTIGATE{background:rgba(25,195,125,.16);color:var(--acc)}
+.v-WATCH{background:rgba(232,185,62,.16);color:var(--warn)}
+.v-AVOID{background:rgba(229,83,75,.16);color:var(--bad)}
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;color:var(--mut);font-size:13px;margin:12px 0}
+.nums b{color:var(--txt);font-weight:700}
+.parts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;font-size:11px;color:var(--mut);text-align:center}
+.parts div{background:#0e151e;border:1px solid var(--line);border-radius:10px;padding:7px 2px}
+.parts b{display:block;color:var(--txt);font-size:15px}
+ul{margin:10px 0 0;padding-left:18px;color:#c7d3de;font-size:13px;line-height:1.5}
+.flag{color:var(--warn)}canvas{width:100%;height:44px;margin-top:10px}
+.actions{display:flex;gap:8px;margin-top:12px}.actions button{flex:1;padding:8px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:16px 0}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;word-break:break-all;color:#c7d3de}
+a{color:var(--acc)}footer{max-width:1180px;margin:auto;padding:0 20px 34px;color:var(--mut);font-size:13px;line-height:1.6}
+select,input{background:#1a2634;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px}
+</style></head><body>
+<header>
+<h1>LongTail <span>Scout</span></h1>
+<p class="sub">An autonomous research agent for Solana's long tail. It scans Solana-ecosystem tokens with
+CoinGecko market data, scores liquidity, momentum quality, stability and size, and explains every verdict
+with numbers you can trace back to the data. It does <b>not</b> promise profit and it never trades for you —
+it tells you what is worth investigating, what to watch, and what not to chase.</p>
+<div class="bar">
+<button class="primary" id="scan">▶ Run agent scan</button>
+<button id="demo">View labelled demo sample</button>
+<select id="filter"><option value="">All verdicts</option><option>INVESTIGATE</option><option>WATCH</option><option>AVOID CHASING</option></select>
+<span class="badge" id="status">not scanned yet</span>
+<span class="badge" id="bench"></span>
+</div>
+</header>
+<main>
+<section class="panel" id="brief"><b>Agent brief</b><div class="sub" id="briefTxt">Press “Run agent scan”. The agent fetches live CoinGecko data, benchmarks every token against SOL, and ranks the long tail.</div></section>
+<div class="grid" id="grid"></div>
+<section class="panel"><b>Watchlist &amp; decision log</b>
+<p class="sub">Saved locally in your browser. Log a verdict before you act, export it later, and check whether the agent was right — that is the point of a decision log.</p>
+<div class="bar"><button id="export">Export decision log (JSON)</button><button id="clear">Clear log</button>
+<span class="badge" id="logCount"></span></div>
+<div class="mono" id="logView">No decisions logged yet.</div></section>
+<section class="panel" id="detail" hidden><b>Solana identity check</b><div id="detailTxt" class="sub"></div></section>
+</main>
+<footer>Market data: <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Data by CoinGecko</a>.
+Scores are a transparent heuristic over CoinGecko fields (volume, market cap, 24h/7d change, 24h range), not financial advice.
+Built during the Long Tail hackathon (1–15 Dec 2026), AI Agents track.</footer>
+<script>
+const $=s=>document.querySelector(s); let TOKENS=[];
+const fmt$=v=>v==null?"—":"$"+Number(v).toLocaleString(undefined,{maximumFractionDigits:v<1?6:2});
+const fmtBig=v=>v==null?"—":"$"+Intl.NumberFormat(undefined,{notation:"compact",maximumFractionDigits:2}).format(v);
+const pct=v=>v==null?"—":(v>=0?"+":"")+Number(v).toFixed(2)+"%";
+function log(){try{return JSON.parse(localStorage.getItem("scout-log")||"[]")}catch{return[]}}
+function renderLog(){const l=log();$("#logCount").textContent=l.length+" logged";
+ $("#logView").textContent=l.length?l.slice(-6).map(x=>`${x.at}  ${x.symbol.toUpperCase()}  score ${x.score}  ${x.verdict}  @ ${fmt$(x.price)}`).join("\n"):"No decisions logged yet."}
+function spark(cv,data){if(!data||data.length<2)return;const c=cv.getContext("2d"),w=cv.width=640,h=cv.height=88;
+ const mn=Math.min(...data),mx=Math.max(...data),rg=(mx-mn)||1;c.strokeStyle=data.at(-1)>=data[0]?"#19c37d":"#e5534b";c.lineWidth=3;c.beginPath();
+ data.forEach((v,i)=>{const x=i/(data.length-1)*w,y=h-6-((v-mn)/rg)*(h-12);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke()}
+function render(){const f=$("#filter").value,g=$("#grid");g.innerHTML="";
+ TOKENS.filter(t=>!f||t.verdict===f).forEach(t=>{const d=document.createElement("article");d.className="card";
+  const vc=t.verdict.startsWith("AVOID")?"v-AVOID":"v-"+t.verdict;
+  d.innerHTML=`<div class="top"><div><div class="name">${t.name}</div><div class="sym">${t.symbol} · Solana ecosystem</div>
+   <span class="verdict ${vc}">${t.verdict}</span></div>
+   <div><div class="score">${t.score}</div><div class="sym">/ 100</div></div></div>
+  <div class="nums"><span>Price <b>${fmt$(t.current_price)}</b></span><span>24h <b>${pct(t.ch24)}</b></span>
+   <span>7d <b>${pct(t.ch7)}</b></span><span>vs SOL <b>${pct(t.rel_vs_sol_pts)} pts</b></span>
+   <span>Mkt cap <b>${fmtBig(t.market_cap)}</b></span><span>Vol 24h <b>${fmtBig(t.total_volume)}</b></span></div>
+  <div class="parts"><div>Liquidity<b>${t.parts.liquidity}</b></div><div>Momentum<b>${t.parts.momentum}</b></div>
+   <div>Stability<b>${t.parts.stability}</b></div><div>Size<b>${t.parts.size}</b></div></div>
+  <canvas></canvas>
+  <ul>${t.reasons.map(r=>`<li>${r}</li>`).join("")}${t.flags.map(r=>`<li class="flag">⚠ ${r}</li>`).join("")}</ul>
+  <div class="actions"><button data-act="log">Log decision</button><button data-act="mint">Solana mint ↗</button></div>`;
+  spark(d.querySelector("canvas"),t.sparkline);
+  d.querySelector('[data-act="log"]').onclick=()=>{const l=log();
+    l.push({at:new Date().toISOString(),id:t.id,symbol:t.symbol,score:t.score,verdict:t.verdict,price:t.current_price});
+    localStorage.setItem("scout-log",JSON.stringify(l));renderLog()};
+  d.querySelector('[data-act="mint"]').onclick=async()=>{const p=$("#detail");p.hidden=false;
+    $("#detailTxt").textContent="Asking CoinGecko for the Solana mint of "+t.name+"…";
+    try{const r=await fetch("/api/token/"+encodeURIComponent(t.id));const j=await r.json();
+     $("#detailTxt").innerHTML=j.solana_mint?
+      `<b>${j.name}</b> Solana mint (as returned by CoinGecko):<br><span class="mono">${j.solana_mint}</span><br>
+       <a href="${j.solscan_url}" target="_blank" rel="noopener">View on Solscan ↗</a> · Data by CoinGecko`
+      :`CoinGecko returned no Solana mint for ${t.name}. The agent will not invent one.`;
+    }catch(e){$("#detailTxt").textContent="Mint check failed: "+e}};
+  g.appendChild(d)})}
+async function scan(demo){$("#status").textContent="agent scanning…";$("#status").className="badge";
+ const r=await fetch("/api/scan"+(demo?"?demo=1":""));const j=await r.json();TOKENS=j.tokens||[];
+ const live=j.source==="live";$("#status").textContent=live?"● LIVE CoinGecko data":"● DEMO SAMPLE — illustrative numbers, not live";
+ $("#status").className="badge "+(live?"live":"demo");
+ $("#bench").textContent="Benchmark SOL 24h "+pct(j.benchmark.ch24)+" · "+new Date(j.fetched_at*1000).toLocaleTimeString();
+ const inv=TOKENS.filter(t=>t.verdict==="INVESTIGATE"),av=TOKENS.filter(t=>t.verdict==="AVOID CHASING");
+ $("#briefTxt").innerHTML=`Scanned <b>${TOKENS.length}</b> Solana long-tail tokens against SOL (${pct(j.benchmark.ch24)} in 24h). `+
+  (inv.length?`Worth investigating first: <b>${inv.slice(0,3).map(t=>t.symbol.toUpperCase()+" ("+t.score+")").join(", ")}</b>. `:"Nothing clears the investigate bar right now — that is a valid answer. ")+
+  (av.length?`Do not chase: <b>${av.map(t=>t.symbol.toUpperCase()).join(", ")}</b>.`:"")+
+  (j.error?`<br>Live API unavailable (${j.error}); showing labelled demo sample instead.`:"");
+ render()}
+$("#scan").onclick=()=>scan(false);$("#demo").onclick=()=>scan(true);$("#filter").onchange=render;
+$("#export").onclick=()=>{const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(log(),null,2)],{type:"application/json"}));
+ a.download="longtail-scout-decision-log.json";a.click()};
+$("#clear").onclick=()=>{localStorage.removeItem("scout-log");renderLog()};
+renderLog();scan(false);
+</script></body></html>
