@@ -1,5 +1,4 @@
 .env
 __pycache__/
 *.pyc
-demo/*.mp4
-demo/*.wav
+demo/
